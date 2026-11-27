@@ -171,6 +171,7 @@ public static class DependencyInjection
         services.AddScoped<IStaffInvitationLinkFactory, StaffInvitationLinkFactory>();
         services.AddScoped<IUserAuthenticationRepository, UserAuthenticationRepository>();
         services.AddScoped<IAccessTokenIssuer, JwtAccessTokenIssuer>();
+        services.AddScoped<IBusinessRegistrationService, BusinessRegistrationService>();
         services.AddScoped<ITenantDbContextFactory, TenantDbContextFactory>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
         services.AddScoped<ITenantProvisioner, TenantProvisioner>();
