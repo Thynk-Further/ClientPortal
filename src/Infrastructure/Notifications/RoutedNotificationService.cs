@@ -1,6 +1,8 @@
+using Application.Clients.Abstractions;
 using Application.Notifications.Abstractions;
 using Application.Notifications.Dtos;
 using Domain;
+using Infrastructure.Persistence;
 using Microsoft.Extensions.Logging;
 
 namespace Infrastructure.Notifications;
@@ -32,31 +34,55 @@ public sealed class RoutedNotificationService : INotificationService
             return;
         }
 
-        if (TryResolveUserId(message, out Guid userId))
+        bool ambientTenantSet = TrySetAmbientTenantSlug(message);
+        try
         {
-            NotificationPreferencesDto preferences = await _notificationPreferencesRepository
-                .GetOrDefaultAsync(userId, cancellationToken);
-
-            if (preferences.Frequency is NotificationPreferenceFrequency.Off or NotificationPreferenceFrequency.Digest)
+            if (TryResolveUserId(message, out Guid userId))
             {
-                _logger.LogInformation(
-                    "Notification for user {UserId} skipped because preference frequency is {Frequency}.",
-                    userId,
-                    preferences.Frequency);
-                return;
+                NotificationPreferencesDto preferences = await _notificationPreferencesRepository
+                    .GetOrDefaultAsync(userId, cancellationToken);
+
+                if (preferences.Frequency is NotificationPreferenceFrequency.Off or NotificationPreferenceFrequency.Digest)
+                {
+                    _logger.LogInformation(
+                        "Notification for user {UserId} skipped because preference frequency is {Frequency}.",
+                        userId,
+                        preferences.Frequency);
+                    return;
+                }
+
+                if (!IsChannelEnabled(preferences, message.Channel))
+                {
+                    _logger.LogInformation(
+                        "Notification for user {UserId} skipped because channel {Channel} is disabled.",
+                        userId,
+                        message.Channel);
+                    return;
+                }
             }
 
-            if (!IsChannelEnabled(preferences, message.Channel))
+            await handler.SendAsync(message, cancellationToken);
+        }
+        finally
+        {
+            if (ambientTenantSet)
             {
-                _logger.LogInformation(
-                    "Notification for user {UserId} skipped because channel {Channel} is disabled.",
-                    userId,
-                    message.Channel);
-                return;
+                TenantResolutionContext.Clear();
             }
         }
+    }
 
-        await handler.SendAsync(message, cancellationToken);
+    private static bool TrySetAmbientTenantSlug(NotificationMessage message)
+    {
+        if (message.Metadata is null
+            || !message.Metadata.TryGetValue(ClientInvitationEmailJobArgs.TenantSlugMetadataKey, out string? tenantSlug)
+            || string.IsNullOrWhiteSpace(tenantSlug))
+        {
+            return false;
+        }
+
+        TenantResolutionContext.SetSlug(tenantSlug);
+        return true;
     }
 
     private static bool TryResolveUserId(NotificationMessage message, out Guid userId)

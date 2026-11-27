@@ -27,12 +27,7 @@ public sealed class TenantTaxCalculator : ITaxCalculator
 
     public TaxPricingMode ResolvePricingMode(TenantSettings? tenantSettings)
     {
-        if (tenantSettings is null || string.IsNullOrWhiteSpace(tenantSettings.TaxConfig))
-        {
-            return TaxPricingMode.Exclusive;
-        }
-
-        return TaxConfiguration.Parse(tenantSettings.TaxConfig).PricingMode;
+        return TaxConfiguration.Parse(tenantSettings?.TaxConfig).PricingMode;
     }
 
     private static decimal ResolveRegionalDefaultRate(string countryCode)

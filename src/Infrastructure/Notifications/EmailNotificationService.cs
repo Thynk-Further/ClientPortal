@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MimeKit;
 using System.Net;
+using System.Net.Sockets;
 
 namespace Infrastructure.Notifications;
 
@@ -57,12 +58,12 @@ public sealed class EmailNotificationService : INotificationChannelHandler
         }
 
         MimeMessage email = BuildEmailMessage(message);
+        SecureSocketOptions socketOptions = _options.UseSsl
+            ? SecureSocketOptions.SslOnConnect
+            : SecureSocketOptions.StartTls;
+
         using SmtpClient smtpClient = new();
-        await smtpClient.ConnectAsync(
-            _options.SmtpHost,
-            _options.SmtpPort,
-            _options.UseSsl ? SecureSocketOptions.SslOnConnect : SecureSocketOptions.StartTls,
-            cancellationToken);
+        await ConnectPreferringIpv4Async(smtpClient, socketOptions, cancellationToken);
 
         if (!string.IsNullOrWhiteSpace(_options.Username))
         {
@@ -73,6 +74,35 @@ public sealed class EmailNotificationService : INotificationChannelHandler
         await smtpClient.DisconnectAsync(true, cancellationToken);
     }
 
+    private async Task ConnectPreferringIpv4Async(
+        SmtpClient smtpClient,
+        SecureSocketOptions socketOptions,
+        CancellationToken cancellationToken)
+    {
+        // Docker Desktop often resolves SMTP hosts to IPv6 first while the container has no
+        // usable IPv6 route, which surfaces as SocketException "Network is unreachable".
+        IPAddress[] addresses = await Dns.GetHostAddressesAsync(_options.SmtpHost, cancellationToken);
+        IPAddress? ipv4 = Array.Find(addresses, static address => address.AddressFamily == AddressFamily.InterNetwork);
+        if (ipv4 is null)
+        {
+            await smtpClient.ConnectAsync(_options.SmtpHost, _options.SmtpPort, socketOptions, cancellationToken);
+            return;
+        }
+
+        Socket socket = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+            await socket.ConnectAsync(ipv4, _options.SmtpPort, cancellationToken);
+            // MailKit takes ownership of the socket for the SMTP session lifetime.
+            await smtpClient.ConnectAsync(socket, _options.SmtpHost, _options.SmtpPort, socketOptions, cancellationToken);
+            socket = null!;
+        }
+        finally
+        {
+            socket?.Dispose();
+        }
+    }
+
     private MimeMessage BuildEmailMessage(NotificationMessage message)
     {
         MimeMessage email = new();
@@ -80,7 +110,7 @@ public sealed class EmailNotificationService : INotificationChannelHandler
         email.To.Add(MailboxAddress.Parse(message.Recipient));
         email.Subject = message.Subject;
 
-        string html = BuildBrandedHtmlBody(message.Subject, message.Body);
+        string html = BuildBrandedHtmlBody(message);
         BodyBuilder bodyBuilder = new()
         {
             HtmlBody = html,
@@ -121,12 +151,12 @@ public sealed class EmailNotificationService : INotificationChannelHandler
         bodyBuilder.Attachments.Add(fileName.Trim(), attachmentBytes, ContentType.Parse(contentType));
     }
 
-    private string BuildBrandedHtmlBody(string subject, string body)
+    private string BuildBrandedHtmlBody(NotificationMessage message)
     {
-        string brandColour = _currentTenant.Settings?.BrandColour ?? "#2563EB";
-        string? logoUrl = _currentTenant.Settings?.LogoUrl;
+        string brandColour = ResolveBrandColour(message);
+        string? logoUrl = ResolveLogoUrl(message);
 
-        string encodedBody = WebUtility.HtmlEncode(body).Replace("\n", "<br/>", StringComparison.Ordinal);
+        string encodedBody = WebUtility.HtmlEncode(message.Body).Replace("\n", "<br/>", StringComparison.Ordinal);
         string logoHtml = string.IsNullOrWhiteSpace(logoUrl)
             ? string.Empty
             : $"""<img src="{WebUtility.HtmlEncode(logoUrl)}" alt="Tenant logo" style="max-height:48px;" />""";
@@ -135,10 +165,34 @@ public sealed class EmailNotificationService : INotificationChannelHandler
         {
             ["BrandColour"] = brandColour,
             ["LogoHtml"] = logoHtml,
-            ["Subject"] = subject,
+            ["Subject"] = message.Subject,
             ["BodyHtml"] = encodedBody
         };
 
         return _templateEngine.RenderHtml(EmailTemplate, bindings);
+    }
+
+    private string ResolveBrandColour(NotificationMessage message)
+    {
+        if (message.Metadata is not null
+            && message.Metadata.TryGetValue("brand.colour", out string? metadataColour)
+            && !string.IsNullOrWhiteSpace(metadataColour))
+        {
+            return metadataColour.Trim();
+        }
+
+        return _currentTenant.Settings?.BrandColour ?? "#2563EB";
+    }
+
+    private string? ResolveLogoUrl(NotificationMessage message)
+    {
+        if (message.Metadata is not null
+            && message.Metadata.TryGetValue("brand.logoUrl", out string? metadataLogoUrl)
+            && !string.IsNullOrWhiteSpace(metadataLogoUrl))
+        {
+            return metadataLogoUrl.Trim();
+        }
+
+        return _currentTenant.Settings?.LogoUrl;
     }
 }

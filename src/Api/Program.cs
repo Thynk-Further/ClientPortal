@@ -1,6 +1,7 @@
 using Application;
 using Application.Abstractions;
 using Application.Auth.Abstractions;
+using Application.Clients.Abstractions;
 using Application.Documents;
 using Application.Invoices;
 using Application.Meetings;
@@ -211,6 +212,7 @@ builder.Services.AddHangfire((serviceProvider, configuration) =>
             });
 });
 builder.Services.AddHangfireServer();
+builder.Services.AddSingleton<IClientInvitationEmailScheduler, HangfireClientInvitationEmailScheduler>();
 builder.Services.Configure<RefreshTokenCookieOptions>(options =>
 {
     IConfigurationSection section = builder.Configuration.GetSection(RefreshTokenCookieOptions.SectionName);

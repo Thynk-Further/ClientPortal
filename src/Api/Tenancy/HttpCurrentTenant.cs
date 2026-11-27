@@ -1,5 +1,6 @@
 using Application.Abstractions;
 using Domain;
+using Infrastructure.Persistence;
 
 namespace Api.Tenancy;
 
@@ -28,7 +29,12 @@ public sealed class HttpCurrentTenant : ICurrentTenant
         {
             object? value = _httpContextAccessor.HttpContext?.Items[TenantHttpContextKeys.TenantSlug];
             string? slug = value as string;
-            return string.IsNullOrWhiteSpace(slug) ? null : slug;
+            if (!string.IsNullOrWhiteSpace(slug))
+            {
+                return slug;
+            }
+
+            return TenantResolutionContext.Slug;
         }
     }
 
@@ -41,5 +47,5 @@ public sealed class HttpCurrentTenant : ICurrentTenant
         }
     }
 
-    public bool IsResolved => !string.IsNullOrWhiteSpace(TenantId);
+    public bool IsResolved => !string.IsNullOrWhiteSpace(Slug);
 }

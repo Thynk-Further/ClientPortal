@@ -232,7 +232,7 @@ export class RfqQuotationDocumentComponent implements OnInit {
 
   private readonly taxRate = signal(0);
   private readonly taxLabel = signal('VAT');
-  private readonly pricingMode = signal('Inclusive');
+  private readonly pricingMode = signal('Exclusive');
 
   protected readonly priceBasisLabel = computed(() =>
     this.pricingMode().toLowerCase() === 'inclusive' ? 'incl. tax' : 'excl. tax',
